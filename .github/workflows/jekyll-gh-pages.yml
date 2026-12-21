@@ -1,0 +1,81 @@
+# Sample workflow for building and deploying a Jekyll site to GitHub Pages
+name: Deploy Jekyll with GitHub Pages dependencies preinstalled
+
+on:
+  # Runs on pushes targeting the default branch
+  push:
+    branches: ["main"]
+
+  # Allows you to run this workflow manually from the Actions tab
+  workflow_dispatch:
+
+# Least privilege: read-only by default. Each job below asks only for what it needs,
+# so the build job (which runs Jekyll and its plugins over the repo's files) cannot
+# deploy the site or mint OIDC tokens. Only the deploy job gets those permissions.
+permissions:
+  contents: read
+
+# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
+# However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  # Build job
+  build:
+    # Learners' copies (made with "Use this template") usually don't have Pages turned on,
+    # so a push there would fail here. Only the original repository publishes on push; in a
+    # copy, turn Pages on (Settings > Pages > GitHub Actions) and run this workflow by hand.
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'eriakort/devsecops-lab'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # check out the code
+      pages: read    # configure-pages reads the Pages settings (enablement is off by default)
+    steps:
+      # Actions pinned to a full commit SHA (the release is in the comment): a tag can be
+      # moved by an attacker, a SHA cannot. See ticket 06.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # don't leave the job's token in .git
+      - name: Setup Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Build with Jekyll
+        uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
+        with:
+          source: ./
+          destination: ./_site
+      # The read-only dashboard at /dashboard/ (see dashboard/build-static.js). Jekyll copied the
+      # dashboard's source files there as-is; they would not work without the local server, so
+      # they are replaced by the static build. dashboard/README.html (Jekyll's rendering of the
+      # dashboard README, linked from the main page) is kept.
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - name: Add the read-only dashboard
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" _site   # the Jekyll step runs in a container as root
+          keep="$(mktemp -d)"
+          if [ -f _site/dashboard/README.html ]; then cp _site/dashboard/README.html "$keep/"; fi
+          node dashboard/build-static.js _site/dashboard "$GITHUB_REPOSITORY"
+          if [ -f "$keep/README.html" ]; then cp "$keep/README.html" _site/dashboard/; fi
+          ls _site/dashboard
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+
+  # Deployment job
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      pages: write    # deploy to GitHub Pages
+      id-token: write # prove the deployment's origin to Pages (OIDC)
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
